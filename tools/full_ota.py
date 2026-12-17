@@ -36,6 +36,12 @@ def installer(m):
     for i, (name, length, sha) in enumerate(m['chunks']):
         calls.append(f'    part {name} {length} {sha} {32*i}')
     body = (HERE / 'full-install.sh.in').read_text().replace('@CHUNKS@', '\n'.join(calls))
+    if m.get('rewrite_system') is True:
+        # Test a complete write without deliberately damaging the installed system first.
+        begin = body.index("ui 'Checking installed Android system...'")
+        finish = body.index("    ui 'Checking all SYSTEM pieces")
+        body = body[:begin] + "ui 'Full reinstall: rewriting SYSTEM even when already matched.'\n{\n" + body[finish:]
+        body = body.replace('\nfi\ncheck_idle "$boot"', '\n}\ncheck_idle "$boot"')
     return (start + body + end).replace('@SYSTEM_HASH@', BASE).replace('@BOOT_HASH@', m['boot_sha256']).replace('@VERSION@', str(m['version'])).encode()
 
 def cms(path, count, options):
@@ -92,12 +98,14 @@ def verify(path, cert):
     with path.open('rb') as f:
         return dict(m, package_size=size, package_sha256=hashlib.file_digest(f,'sha256').hexdigest())
 
-def assemble(boot_zip, cert, key, path, chunks, temp):
+def assemble(boot_zip, cert, key, path, chunks, temp, rewrite_system=False):
     b = verify_boot(boot_zip, cert)
     require(b.get('base_system_bytes') == SIZE and b['base_system_sha256'] == BASE, 'Incompatible BOOT update')
     with zipfile.ZipFile(boot_zip) as src, zipfile.ZipFile(path, 'a', zipfile.ZIP_DEFLATED) as z:
         m = json.loads(src.read('p580-manifest.json'))
         m.update(update_scope='system+boot', recovery_minimum=14, chunks=chunks, transport='REC14-microSD')
+        if rewrite_system:
+            m['rewrite_system'] = True
         for name in META + ['boot.img']:
             z.writestr(name, src.read(name))
         z.writestr(INSTALL, installer(m))
@@ -112,12 +120,13 @@ def main():
     p.add_argument('--system', type=Path)
     p.add_argument('--boot-ota', type=Path)
     p.add_argument('--key', type=Path)
+    p.add_argument('--rewrite-system', action='store_true', help='Build a full reinstall ZIP. Always rewrite SYSTEM. Never wipe DATA.')
     a = p.parse_args()
-    if a.system or a.boot_ota or a.key:
+    if a.system or a.boot_ota or a.key or a.rewrite_system:
         require(a.system and a.boot_ota and a.key and not a.package.exists(), 'Provide all inputs and a new output path')
         with tempfile.TemporaryDirectory() as td:
             path = Path(td)/'full.zip'
-            m = assemble(a.boot_ota, a.cert, a.key, path, payload(a.system, path), Path(td))
+            m = assemble(a.boot_ota, a.cert, a.key, path, payload(a.system, path), Path(td), a.rewrite_system)
             with path.open('rb') as src, a.package.open('xb') as out:
                 shutil.copyfileobj(src, out, 1<<20)
             a.package.with_suffix('.manifest.json').write_text(json.dumps(m,indent=2)+'\n')

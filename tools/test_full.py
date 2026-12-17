@@ -53,5 +53,5 @@ with tempfile.TemporaryDirectory() as tmp:
     assert hashlib.sha256(boot.read_bytes()).hexdigest() == m['boot_sha256']
     (root/'access').write_text('')
     run(script, True)
-    assert '--setrw '+str(system) not in (root/'access').read_text()
-    print('PASS: rejected incorrect digest before write, installed mismatched SYSTEM, preserved slack, verified BOOT, skipped matched SYSTEM')
+    assert (('--setrw '+str(system)) in (root/'access').read_text()) == bool(m.get('rewrite_system'))
+    print('PASS: rejected incorrect digest before write, installed mismatched SYSTEM, preserved slack, verified BOOT, verified matching-base policy')
