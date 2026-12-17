@@ -8,13 +8,21 @@ The dedicated REC12 can read a 128 GB exFAT microSD card, browse its directories
 
 Only the BOOT partition is updated by the current tooling. It requires the exact Android 17 SYSTEM base specified in the package manifest and the original P580 partition layout. User data is retained. This is a development integration, with full-ROM packaging still in progress.
 
-The feed is intentionally empty while public images are being prepared. Do not use a T580 repartition package on the P580.
+Two local Android Updater installations (dev101 to dev102 and dev102 to dev103) completed on REC12. Android imported the ZIP, ran uncrypt, rebooted to Recovery, installed the signed BOOT image and returned to Android. The dev103 readback matched the package. Android booted with SELinux enforcing and authenticated ADB. Recovery currently uses permissive SELinux. A modified ZIP failed Recovery signature verification and installation was cancelled. Always decline a signature override.
+
+The installed Updater still timed out during online checks on dev103. The feed is intentionally empty while public images are being prepared. Do not use a T580 repartition package on the P580.
 
 ## Recovery requirement
 
 Use P580 REC12 or a later compatible build. REC10 and REC11 contain a null-pointer crash during signed-package installation. REC12 declares its RAM root in recovery.fstab, avoiding that crash. The development REC12 image contains a lab ADB public key and other device-specific settings, so it is not published here as a general-use binary.
 
 For SD-card installation, use Apply update, select the SD card, browse to the ZIP and confirm. The tested filesystem is exFAT. Other filesystems and adopted-storage decryption have not been tested. Keep ZIP signature verification enabled. A failure means the package has not been authenticated by the expected project key.
+
+## Local update transport
+
+Recovery can pass either a ZIP path (including microSD) or `@/cache/recovery/block.map` from Android. The installer reconstructs mapped packages in RAM in logical order, including physically out-of-order extents. It accepts only the expected USERDATA partition, 4096-byte blocks and packages up to 64 MiB. It verifies the signed BOOT digest before enabling writes. The new non-monotonic extent handling has host test coverage and awaits another device run.
+
+Run `python3 tools/test_block_map.py` on Linux to test the actual parser against temporary files. The test uses no block devices. Use `python3 tools/ota_tools.py verify <package.zip>` to check a package against the project certificate.
 
 ## Packaging
 
