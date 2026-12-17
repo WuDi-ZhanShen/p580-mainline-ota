@@ -23,7 +23,13 @@ case "$battery" in [0-9]|[1-9][0-9]|100) ;; *) fail 'Battery reading unavailable
 ui 'SM-P580 mainline update @VERSION@'
 # Match this boot adaptation to the installed read-only Android system base.
 ui 'Verifying installed Android base...'
-h=$(sha256sum /dev/block/mmcblk0p18)
+# This exact LP image ends at 3400 MiB. Ignore unused physical partition slack.
+case '@SYSTEM_HASH@' in
+    13a9f7e9381cf1d9bb24cf5720eebc8de4da84b56a01e934c6e648844d9d3861)
+        set -o pipefail
+        h=$(dd if=/dev/block/mmcblk0p18 bs=1048576 count=3400 status=none | sha256sum) || fail 'SYSTEM read failed.' ;;
+    *) h=$(sha256sum /dev/block/mmcblk0p18) ;;
+esac
 [ "${h%% *}" = '@SYSTEM_HASH@' ] || fail 'This package requires the matching P580 Android 17 system base.'
 stage=$(mktemp -d /tmp/p580-ota.XXXXXX)
 boot=/dev/block/mmcblk0p9

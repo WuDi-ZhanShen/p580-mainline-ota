@@ -43,6 +43,8 @@ def https_url(value):
 def verify(path, certificate):
     from cryptography import x509
     from cryptography.hazmat.primitives.serialization import pkcs7, Encoding
+    if Path(path).stat().st_size > 64 << 20:
+        raise ValueError('BOOT packages are limited to 64 MiB. For full packages use full_ota.py')
     data = Path(path).read_bytes()
     if len(data) < 28:
         raise ValueError('Truncated OTA')
@@ -86,7 +88,7 @@ def build(args):
     if args.output.exists():
         raise ValueError('Output exists. Choose a new package filename')
     if not re.fullmatch(r'[a-f0-9]{64}', args.system_sha256):
-        raise ValueError('A SHA256 of the complete installed SYSTEM partition is required')
+        raise ValueError('Expected the known LP base digest or a whole SYSTEM partition SHA256')
     for value in (args.fingerprint, args.incremental, args.security_patch):
         if not value or '\n' in value or '\r' in value:
             raise ValueError('Invalid build metadata')
@@ -104,6 +106,8 @@ def build(args):
     metadata_pb = protobuf(1, 2) + protobuf(5, protobuf(1, DEVICE)) + protobuf(6, state)
     metadata = '\n'.join(['ota-type=BLOCK', 'ota-required-cache=0', f'pre-device={DEVICE}', f'post-build={args.fingerprint}', f'post-build-incremental={args.incremental}', f'post-sdk-level={args.sdk}', f'post-security-patch-level={args.security_patch}', f'post-timestamp={args.timestamp}', ''])
     manifest = dict(device=DEVICE, version=args.incremental, recovery_minimum=12, base_system_sha256=args.system_sha256, boot_sha256=boot_hash, kernel_su=False, retains_userdata=True, update_scope='boot', timestamp=args.timestamp, sdk=args.sdk, security_patch=args.security_patch)
+    if args.system_sha256 == '13a9f7e9381cf1d9bb24cf5720eebc8de4da84b56a01e934c6e648844d9d3861':
+        manifest['base_system_bytes'] = 3400 << 20
     memory = io.BytesIO()
     with zipfile.ZipFile(memory, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, contents in [('META-INF/com/android/metadata', metadata), ('META-INF/com/android/metadata.pb', metadata_pb), ('META-INF/com/google/android/update-binary', script), ('p580-manifest.json', json.dumps(manifest, indent=2)), ('boot.img', boot)]:

@@ -1,0 +1,68 @@
+# Full packages are for local installation in REC14, not Android's BOOT map transport.
+set -o pipefail
+[ "$rec" = 14 ] || fail 'Use SM-P580 REC14 for this development build.'
+case "$package" in @*) fail 'Use Apply update from microSD in REC14.' ;; esac
+[ "$(cat /sys/class/block/mmcblk0/size)" = 30777344 ] || fail 'Unsupported eMMC capacity.'
+sys=/dev/block/mmcblk0p18
+boot=/dev/block/mmcblk0p9
+data=/dev/block/mmcblk0p22
+check_idle() {
+    node=${1##*/}
+    [ -b "$1" ] && [ "$(blockdev --getro "$1")" = 1 ] || fail 'Expected a protected partition.'
+    devno=$(cat /sys/class/block/"$node"/dev)
+    [ -r /proc/self/mountinfo ] && [ -d /sys/class/block/"$node"/holders ] || fail 'Cannot inspect mounts.'
+    mounts=$(cut -d' ' -f3 /proc/self/mountinfo) || fail 'Cannot read mounts.'
+    if printf '%s\n' "$mounts" | grep -Fxq "$devno"; then fail 'Target is mounted.'; fi
+    holders=$(ls -A /sys/class/block/"$node"/holders) || fail 'Cannot inspect holders.'
+    [ -z "$holders" ] || fail 'Target partition in use.'
+}
+check_idle "$sys"
+check_idle "$boot"
+field() { od -An -tu4 -j "$1" -N4 "$data" | tr -d '[:space:]'; }
+[ "$(od -An -tx2 -j1080 -N2 "$data" | tr -d '[:space:]')" = ef53 ] && [ "$(field 1048)" = 2 ] || fail 'Requires unencrypted ext4 DATA with 4K blocks.'
+blocks=$(field 1028); features=$(field 1120); high=$(field 1360)
+[ "$blocks" -ge 262144 ] && [ "$blocks" -le 2812928 ] && [ $((features & 64)) -ne 0 ] || fail 'Incompatible DATA extent layout.'
+[ $((features & 128)) -eq 0 ] || [ "$high" = 0 ] || fail 'Invalid DATA size.'
+stage=$(mktemp -d /tmp/p580-full.XXXXXX)
+cleanup() {
+    blockdev --setro "$sys" || ui 'WARNING: cannot restore SYSTEM protection.'
+    blockdev --setro "$boot" || ui 'WARNING: cannot restore BOOT protection.'
+    rm -f "$stage/boot.img" "$stage/piece"
+    rmdir "$stage"
+}
+trap cleanup EXIT
+extract() {
+    unzip -p "$package" "$1" > "$2" || fail "Could not extract $1."
+    [ "$(stat -c %s "$2")" = "$3" ] || fail "Incorrect size: $1."
+    digest=$(sha256sum "$2")
+    [ "${digest%% *}" = "$4" ] || fail "Corrupt payload: $1."
+}
+extract boot.img "$stage/boot.img" 33554432 @BOOT_HASH@
+base_hash() { dd if="$sys" bs=1048576 count=3400 status=none | sha256sum; }
+part() {
+    extract "$1" "$stage/piece" "$2" "$3"
+    if [ "$mode" = write ]; then
+        dd if="$stage/piece" of="$sys" bs=1048576 seek="$4" conv=notrunc,fsync status=none || fail 'SYSTEM write failed. Retry from Recovery.'
+    fi
+}
+payload() {
+@CHUNKS@
+}
+ui 'Checking installed Android system...'
+h=$(base_hash) || fail 'Cannot read SYSTEM.'
+if [ "${h%% *}" = '@SYSTEM_HASH@' ]; then
+    ui 'SYSTEM already matches. No SYSTEM writes.'
+else
+    ui 'Checking all SYSTEM pieces before writing...'
+    mode=check; payload
+    check_idle "$sys"
+    [ "$(cat /sys/class/power_supply/battery/capacity)" -ge 5 ] || fail 'Battery below 5 percent.'
+    ui 'Writing SYSTEM. Do not interrupt.'
+    blockdev --setrw "$sys"
+    mode=write; payload
+    blockdev --setro "$sys"
+    ui 'Verifying SYSTEM readback...'
+    h=$(base_hash) || fail 'Cannot read SYSTEM.'
+    [ "${h%% *}" = '@SYSTEM_HASH@' ] || fail 'SYSTEM readback mismatch. Retry from Recovery.'
+fi
+check_idle "$boot"
