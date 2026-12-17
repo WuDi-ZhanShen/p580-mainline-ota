@@ -5,3 +5,11 @@
 adbkey*
 .factory-*
 __pycache__/
+
+recovery/out/
+*.img
+*.tar
+*.dtb
+*.ko
+*.cpio
+*.zip
