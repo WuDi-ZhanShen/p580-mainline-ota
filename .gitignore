@@ -1,0 +1,7 @@
+*.key
+*.p12
+*.pk8
+*private*
+adbkey*
+.factory-*
+__pycache__/
